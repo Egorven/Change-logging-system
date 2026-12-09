@@ -58,9 +58,9 @@ class ChangeListView(LoginRequiredMixin, DataMixin, ListView):
                     "project", "version", "developer"
                 ).annotate(project_name=F("project__name"))
             elif data.get("status") == "cancelled":
-                changes_query = changes_for_user(self.request.user).filter(
-                    status=Change.CANCELLED
-                ).select_related(
+                changes_query = changes_for_user(
+                    self.request.user
+                ).cancelled().select_related(
                     "project", "version", "developer"
                 ).annotate(project_name=F("project__name"))
             if data.get("type"):

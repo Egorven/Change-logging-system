@@ -3,6 +3,7 @@ extend-exclude =
     venv,
     settings.py,
     */migrations/*,
+    *\migrations\*,
     changes/migrations/*,
     projects/migrations/*,
     __pycache__

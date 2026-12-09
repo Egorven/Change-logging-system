@@ -689,10 +689,33 @@ python main.py
 
 ## Тестирование
 
-Для запуска автоматизированных тестов выполнить:
+Для Django-тестов используется `pytest-django`; настройки обнаружения находятся
+в `pytest.ini`, общие фикстуры пользователей, проектов, версий, разработчиков
+и записей изменений — в корневом `conftest.py`. Тесты ORM сгруппированы в
+каталогах `accounts/tests/`, `changes/tests/`, `homepage/tests/` и
+`projects/tests/`. Для бронирований в ChangeLog используются соответствующие
+записи `Change`; их статусы — `active` и `cancelled`, поэтому сценарии
+завершённых бронирований к этой модели неприменимы.
+
+Запустить отдельный модуль, остановиться на первой ошибке или выполнить весь
+набор тестов можно командами:
+
 ```text
-pytest -v
+python -m pytest changes/tests/test_queryset.py
+python -m pytest -x changes/tests/test_forms.py
+python -m pytest
+python manage.py test
 ```
+
+`pytest-django` создаёт отдельную тестовую базу данных с префиксом `test_`;
+тесты Django не записывают данные в основную `db.sqlite3`. Тесты старого
+SQLite-слоя читают `data/changelog.sqlite` и проверяют SQL-запросы.
+
+При первом запуске нового теста регистрационной формы pytest сообщил
+`Database access not allowed`: форма обращается к базе для проверки
+уникальности логина, а тест не запросил доступ к БД. Добавление фикстуры `db`
+в тест включило изолированную тестовую базу; затем модуль и полный набор тестов
+были повторно запущены.
 
 
 ## Проверка качества кода
@@ -701,7 +724,7 @@ pytest -v
 
 Команда проверки:
 ```text
-flake8 . --extend-exclude=venv
+flake8 .
 ```
 
 ## Проверка результата ПР7
@@ -729,5 +752,5 @@ flake8 . --extend-exclude=venv
 ```bash
 python manage.py check
 pytest -v
-flake8 . --extend-exclude=venv
+flake8 .
 ```

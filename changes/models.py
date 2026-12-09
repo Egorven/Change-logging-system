@@ -34,6 +34,9 @@ class ChangeQuerySet(models.QuerySet):
     def active(self):
         return self.filter(status=Change.ACTIVE)
 
+    def cancelled(self):
+        return self.filter(status=Change.CANCELLED)
+
 
 class Change(models.Model):
     """Запись журнала изменений."""
