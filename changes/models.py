@@ -124,6 +124,12 @@ class Change(models.Model):
     def is_removed(self) -> bool:
         return self.type == self.REMOVED
 
+    def cancel(self) -> None:
+        """Отменить запись, сохранив её в базе данных."""
+        if self.status != self.CANCELLED:
+            self.status = self.CANCELLED
+            self.save(update_fields=["status"])
+
     @property
     def attachment_is_image(self) -> bool:
         if not self.attachment:

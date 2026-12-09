@@ -1,8 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}
-  {% if change %}Изменение №{{ change.id }} — ChangeLog{% else %}Изменение не найдено — ChangeLog{% endif %}
-{% endblock %}
+{% block title %}{{ page_title }} — ChangeLog{% endblock %}
 
 {% block content %}
   {% if change %}

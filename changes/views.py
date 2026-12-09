@@ -1,10 +1,12 @@
-"""View-функции приложения changes."""
+"""Классовые представления журнала изменений."""
 
-from django.core.paginator import Paginator
 from django.db.models import Count, F, Q
-from django.http import HttpResponseNotAllowed
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
+from django.views.decorators.http import require_POST
 
+from changelog.mixins import DataMixin
 from changes.forms import ChangeFilterForm, ChangeForm
 from changes.models import Change
 
@@ -20,137 +22,171 @@ LABELS = {
 }
 
 
-def changes(request):
-    """Список изменений с проверенной Django-формой фильтрации."""
-    filter_form = ChangeFilterForm(request.GET or None)
-    changes_query = Change.objects.active().select_related(
-        "project", "version", "developer"
-    ).annotate(project_name=F("project__name"))
-    if filter_form.is_valid():
-        data = filter_form.cleaned_data
-        if data.get("status") == "all":
-            changes_query = Change.objects.select_related(
-                "project", "version", "developer"
-            ).annotate(project_name=F("project__name"))
-        elif data.get("status") == "cancelled":
-            changes_query = Change.objects.filter(
-                status=Change.CANCELLED
-            ).select_related(
-                "project", "version", "developer"
-            ).annotate(project_name=F("project__name"))
-        if data.get("type"):
-            changes_query = changes_query.filter(type=data["type"])
-        if data.get("q"):
-            changes_query = changes_query.filter(
-                Q(description__icontains=data["q"])
-                | Q(author__icontains=data["q"])
-                | Q(developer__name__icontains=data["q"])
-            )
-        if data.get("project"):
-            changes_query = changes_query.filter(project=data["project"])
-        if data.get("developer"):
-            changes_query = changes_query.filter(developer=data["developer"])
-        if data.get("date_from"):
-            changes_query = changes_query.filter(date__gte=data["date_from"])
-        if data.get("date_to"):
-            changes_query = changes_query.filter(date__lte=data["date_to"])
-        sort = data.get("sort") or "date"
-    else:
-        sort = "date"
-    sort_fields = {
-        "date": "-date",
-        "project": "project__name",
-        "type": "type",
-    }
-    changes_query = changes_query.order_by(
-        sort_fields[sort], "-pk"
-    )
-    page_obj = Paginator(changes_query, 5).get_page(
-        request.GET.get("page")
-    )
-    statistics = [
-        {
-            "label": LABELS.get(item["type"], "Изменено"),
-            "count": item["count"],
+class ChangeListView(DataMixin, ListView):
+    """Список изменений с проверенной фильтрацией и пагинацией."""
+
+    model = Change
+    template_name = "changes/change_list.html"
+    context_object_name = "changes"
+    title_page = "Журнал изменений"
+    allow_empty = True
+
+    def get_queryset(self):
+        self.filter_form = ChangeFilterForm(self.request.GET or None)
+        changes_query = Change.objects.active().select_related(
+            "project", "version", "developer"
+        ).annotate(project_name=F("project__name"))
+
+        if self.filter_form.is_valid():
+            data = self.filter_form.cleaned_data
+            if data.get("status") == "all":
+                changes_query = Change.objects.select_related(
+                    "project", "version", "developer"
+                ).annotate(project_name=F("project__name"))
+            elif data.get("status") == "cancelled":
+                changes_query = Change.objects.filter(
+                    status=Change.CANCELLED
+                ).select_related(
+                    "project", "version", "developer"
+                ).annotate(project_name=F("project__name"))
+            if data.get("type"):
+                changes_query = changes_query.filter(type=data["type"])
+            if data.get("q"):
+                changes_query = changes_query.filter(
+                    Q(description__icontains=data["q"])
+                    | Q(author__icontains=data["q"])
+                    | Q(developer__name__icontains=data["q"])
+                )
+            if data.get("project"):
+                changes_query = changes_query.filter(project=data["project"])
+            if data.get("developer"):
+                changes_query = changes_query.filter(
+                    developer=data["developer"]
+                )
+            if data.get("date_from"):
+                changes_query = changes_query.filter(
+                    date__gte=data["date_from"]
+                )
+            if data.get("date_to"):
+                changes_query = changes_query.filter(
+                    date__lte=data["date_to"]
+                )
+            sort = data.get("sort") or "date"
+        else:
+            sort = "date"
+
+        sort_fields = {
+            "date": "-date",
+            "project": "project__name",
+            "type": "type",
         }
-        for item in Change.objects.values("type")
-        .annotate(count=Count("id"))
-        .order_by("type")
-    ]
-    total_changes = Change.objects.aggregate(total=Count("id"))["total"]
-    active_changes = Change.objects.active().count()
-    context = {
-        "changes": page_obj,
-        "page_obj": page_obj,
-        "badges": BADGES,
-        "labels": LABELS,
-        "statistics": statistics,
-        "total_changes": total_changes,
-        "active_changes": active_changes,
-        "filter_form": filter_form,
-        "selected_type": request.GET.get("type", ""),
-        "search_text": request.GET.get("q", ""),
-        "selected_project": request.GET.get("project", ""),
-        "project_options": filter_form.fields["project"].queryset,
-        "developer_options": filter_form.fields["developer"].queryset,
-        "selected_developer": request.GET.get("developer", ""),
-        "selected_status": request.GET.get("status", "active"),
-        "date_from": request.GET.get("date_from", ""),
-        "date_to": request.GET.get("date_to", ""),
-        "sort": sort,
-    }
-    return render(request, "changes/change_list.html", context)
+        return changes_query.order_by(sort_fields[sort], "-pk")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        filter_form = self.filter_form
+        statistics = [
+            {
+                "label": LABELS.get(item["type"], "Изменено"),
+                "count": item["count"],
+            }
+            for item in Change.objects.values("type")
+            .annotate(count=Count("id"))
+            .order_by("type")
+        ]
+        context.update({
+            "badges": BADGES,
+            "labels": LABELS,
+            "statistics": statistics,
+            "total_changes": Change.objects.aggregate(
+                total=Count("id")
+            )["total"],
+            "active_changes": Change.objects.active().count(),
+            "filter_form": filter_form,
+            "selected_type": self.request.GET.get("type", ""),
+            "search_text": self.request.GET.get("q", ""),
+            "selected_project": self.request.GET.get("project", ""),
+            "project_options": filter_form.fields["project"].queryset,
+            "developer_options": filter_form.fields["developer"].queryset,
+            "selected_developer": self.request.GET.get("developer", ""),
+            "selected_status": self.request.GET.get("status", "active"),
+            "date_from": self.request.GET.get("date_from", ""),
+            "date_to": self.request.GET.get("date_to", ""),
+            "sort": (
+                filter_form.cleaned_data.get("sort") or "date"
+                if filter_form.is_valid()
+                else "date"
+            ),
+        })
+        return context
 
 
-def change_detail(request, change_id):
-    """Страница одного изменения."""
-    change = get_object_or_404(
-        Change.objects.select_related("project", "version", "developer"),
-        pk=change_id,
-    )
+class ChangeDetailView(DataMixin, DetailView):
+    """Подробная информация об одной записи журнала."""
 
-    context = {
-        "change": change,
-        "author": change.developer.name if change.developer else change.author,
-        "project_name": change.project.name if change.project else "—",
-        "version_name": change.version.name if change.version else "—",
-        "badge": BADGES.get(change.type, "bg-secondary"),
-        "label": LABELS.get(change.type, "Изменено"),
-    }
-    return render(request, "changes/change_detail.html", context)
+    model = Change
+    template_name = "changes/change_detail.html"
+    context_object_name = "change"
+    pk_url_kwarg = "change_id"
 
+    def get_queryset(self):
+        return Change.objects.select_related(
+            "project", "version", "developer"
+        )
 
-def change_create(request):
-    """Создаёт запись изменения по GET/POST с серверной валидацией."""
-    form = ChangeForm(request.POST or None, request.FILES or None)
-    if request.method == "POST" and form.is_valid():
-        change = form.save()
-        return redirect("changes:change_detail", change_id=change.pk)
-    return render(request, "changes/change_form.html", {
-        "form": form, "page_title": "Новое изменение",
-    })
+    def get_page_title(self):
+        return f"Изменение №{self.object.pk}"
 
-
-def change_edit(request, change_id):
-    """Редактирует существующую запись, не открывая служебные поля."""
-    change = get_object_or_404(Change, pk=change_id)
-    form = ChangeForm(
-        request.POST or None, request.FILES or None, instance=change
-    )
-    if request.method == "POST" and form.is_valid():
-        form.save()
-        return redirect("changes:change_detail", change_id=change.pk)
-    return render(request, "changes/change_form.html", {
-        "form": form, "change": change, "page_title": "Редактирование",
-    })
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        change = self.object
+        context.update({
+            "author": (
+                change.developer.name if change.developer else change.author
+            ),
+            "project_name": change.project.name if change.project else "—",
+            "version_name": change.version.name if change.version else "—",
+            "badge": BADGES.get(change.type, "bg-secondary"),
+            "label": LABELS.get(change.type, "Изменено"),
+        })
+        return context
 
 
-def change_cancel(request, change_id):
+class ChangeCreateView(DataMixin, CreateView):
+    """Создание записи журнала с существующей формой."""
+
+    model = Change
+    form_class = ChangeForm
+    template_name = "changes/change_form.html"
+    title_page = "Новое изменение"
+
+    def get_success_url(self):
+        return reverse(
+            "changes:change_detail",
+            kwargs={"change_id": self.object.pk},
+        )
+
+
+class ChangeUpdateView(DataMixin, UpdateView):
+    """Редактирование записи журнала с существующей формой."""
+
+    model = Change
+    form_class = ChangeForm
+    template_name = "changes/change_form.html"
+    context_object_name = "change"
+    pk_url_kwarg = "change_id"
+    title_page = "Редактирование"
+
+    def get_success_url(self):
+        return reverse(
+            "changes:change_detail",
+            kwargs={"change_id": self.object.pk},
+        )
+
+
+@require_POST
+def change_cancel(_request, change_id):
     """Отменяет запись только изменяющим POST-запросом."""
-    if request.method != "POST":
-        return HttpResponseNotAllowed(["POST"])
     change = get_object_or_404(Change, pk=change_id)
-    if change.status != Change.CANCELLED:
-        change.status = Change.CANCELLED
-        change.save(update_fields=["status"])
+    change.cancel()
     return redirect("changes:change_detail", change_id=change.pk)
