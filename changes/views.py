@@ -1,5 +1,7 @@
 """Классовые представления журнала изменений."""
 
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -22,7 +24,14 @@ LABELS = {
 }
 
 
-class ChangeListView(DataMixin, ListView):
+def changes_for_user(user):
+    """Возвращает только собственные записи, кроме пользователей с правом."""
+    if user.has_perm("changes.manage_all_changes"):
+        return Change.objects.all()
+    return Change.objects.filter(owner=user)
+
+
+class ChangeListView(LoginRequiredMixin, DataMixin, ListView):
     """Список изменений с проверенной фильтрацией и пагинацией."""
 
     model = Change
@@ -33,18 +42,23 @@ class ChangeListView(DataMixin, ListView):
 
     def get_queryset(self):
         self.filter_form = ChangeFilterForm(self.request.GET or None)
-        changes_query = Change.objects.active().select_related(
-            "project", "version", "developer"
-        ).annotate(project_name=F("project__name"))
+        changes_query = (
+            changes_for_user(self.request.user)
+            .active()
+            .select_related("project", "version", "developer")
+            .annotate(project_name=F("project__name"))
+        )
 
         if self.filter_form.is_valid():
             data = self.filter_form.cleaned_data
             if data.get("status") == "all":
-                changes_query = Change.objects.select_related(
+                changes_query = changes_for_user(
+                    self.request.user
+                ).select_related(
                     "project", "version", "developer"
                 ).annotate(project_name=F("project__name"))
             elif data.get("status") == "cancelled":
-                changes_query = Change.objects.filter(
+                changes_query = changes_for_user(self.request.user).filter(
                     status=Change.CANCELLED
                 ).select_related(
                     "project", "version", "developer"
@@ -85,12 +99,13 @@ class ChangeListView(DataMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         filter_form = self.filter_form
+        visible_changes = changes_for_user(self.request.user)
         statistics = [
             {
                 "label": LABELS.get(item["type"], "Изменено"),
                 "count": item["count"],
             }
-            for item in Change.objects.values("type")
+            for item in visible_changes.values("type")
             .annotate(count=Count("id"))
             .order_by("type")
         ]
@@ -98,10 +113,10 @@ class ChangeListView(DataMixin, ListView):
             "badges": BADGES,
             "labels": LABELS,
             "statistics": statistics,
-            "total_changes": Change.objects.aggregate(
+            "total_changes": visible_changes.aggregate(
                 total=Count("id")
             )["total"],
-            "active_changes": Change.objects.active().count(),
+            "active_changes": visible_changes.active().count(),
             "filter_form": filter_form,
             "selected_type": self.request.GET.get("type", ""),
             "search_text": self.request.GET.get("q", ""),
@@ -121,7 +136,7 @@ class ChangeListView(DataMixin, ListView):
         return context
 
 
-class ChangeDetailView(DataMixin, DetailView):
+class ChangeDetailView(LoginRequiredMixin, DataMixin, DetailView):
     """Подробная информация об одной записи журнала."""
 
     model = Change
@@ -130,7 +145,7 @@ class ChangeDetailView(DataMixin, DetailView):
     pk_url_kwarg = "change_id"
 
     def get_queryset(self):
-        return Change.objects.select_related(
+        return changes_for_user(self.request.user).select_related(
             "project", "version", "developer"
         )
 
@@ -152,13 +167,17 @@ class ChangeDetailView(DataMixin, DetailView):
         return context
 
 
-class ChangeCreateView(DataMixin, CreateView):
+class ChangeCreateView(LoginRequiredMixin, DataMixin, CreateView):
     """Создание записи журнала с существующей формой."""
 
     model = Change
     form_class = ChangeForm
     template_name = "changes/change_form.html"
     title_page = "Новое изменение"
+
+    def form_valid(self, form):
+        form.instance.owner = self.request.user
+        return super().form_valid(form)
 
     def get_success_url(self):
         return reverse(
@@ -167,7 +186,7 @@ class ChangeCreateView(DataMixin, CreateView):
         )
 
 
-class ChangeUpdateView(DataMixin, UpdateView):
+class ChangeUpdateView(LoginRequiredMixin, DataMixin, UpdateView):
     """Редактирование записи журнала с существующей формой."""
 
     model = Change
@@ -177,6 +196,9 @@ class ChangeUpdateView(DataMixin, UpdateView):
     pk_url_kwarg = "change_id"
     title_page = "Редактирование"
 
+    def get_queryset(self):
+        return changes_for_user(self.request.user)
+
     def get_success_url(self):
         return reverse(
             "changes:change_detail",
@@ -185,8 +207,12 @@ class ChangeUpdateView(DataMixin, UpdateView):
 
 
 @require_POST
-def change_cancel(_request, change_id):
+@login_required
+def change_cancel(request, change_id):
     """Отменяет запись только изменяющим POST-запросом."""
-    change = get_object_or_404(Change, pk=change_id)
+    change = get_object_or_404(
+        changes_for_user(request.user),
+        pk=change_id,
+    )
     change.cancel()
     return redirect("changes:change_detail", change_id=change.pk)

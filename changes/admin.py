@@ -24,6 +24,7 @@ class ChangeAdmin(admin.ModelAdmin):
         "project",
         "version",
         "developer",
+        "owner",
     )
     list_display_links = ("id",)
     search_fields = (
@@ -31,11 +32,13 @@ class ChangeAdmin(admin.ModelAdmin):
         "author",
         "project__name",
         "developer__name",
+        "owner__username",
+        "owner__email",
     )
-    list_filter = ("type", "status", "date", "project", "developer")
+    list_filter = ("type", "status", "date", "project", "developer", "owner")
     ordering = ("-date", "-pk")
     list_per_page = 20
-    list_select_related = ("project", "version", "developer")
+    list_select_related = ("project", "version", "developer", "owner")
 
 
 @admin.register(Developer)

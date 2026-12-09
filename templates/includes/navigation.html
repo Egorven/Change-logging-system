@@ -20,6 +20,31 @@
         <li class="nav-item">
           <a class="nav-link {% if '/changes/' in request.path %}active{% endif %}" href="{% url 'changes:changes' %}">Изменения</a>
         </li>
+        {% if user.is_authenticated %}
+          {% if can_manage_all_changes %}
+            <li class="nav-item">
+              <span class="nav-link text-primary">Менеджер изменений</span>
+            </li>
+          {% endif %}
+          <li class="nav-item">
+            <a class="nav-link" href="{% url 'accounts:profile' %}">
+              {% firstof user.display_name user.username %}
+            </a>
+          </li>
+          <li class="nav-item">
+            <form method="post" action="{% url 'accounts:logout' %}">
+              {% csrf_token %}
+              <button class="btn btn-link nav-link" type="submit">Выйти</button>
+            </form>
+          </li>
+        {% else %}
+          <li class="nav-item">
+            <a class="nav-link" href="{% url 'accounts:login' %}">Войти</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{% url 'accounts:register' %}">Регистрация</a>
+          </li>
+        {% endif %}
       </ul>
     </div>
   </nav>

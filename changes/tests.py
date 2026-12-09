@@ -2,6 +2,9 @@ from datetime import date, timedelta
 from tempfile import TemporaryDirectory
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.contrib.auth import REDIRECT_FIELD_NAME
 from django.test import override_settings
 from django.test import TestCase
 from django.urls import resolve, reverse
@@ -19,6 +22,12 @@ from projects.models import Project, Version
 
 class ChangeFormTests(TestCase):
     def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="change-owner",
+            email="change-owner@example.test",
+            password="Secure-test-password-2026!",
+        )
+        self.client.force_login(self.user)
         self.project = Project.objects.create(name="Тестовый проект")
         self.other_project = Project.objects.create(name="Другой проект")
         self.version = Version.objects.create(
@@ -51,6 +60,7 @@ class ChangeFormTests(TestCase):
             reverse("changes:change_create"), self.data
         )
         change = Change.objects.get()
+        self.assertEqual(change.owner, self.user)
         self.assertRedirects(response, reverse(
             "changes:change_detail", args=[change.pk]
         ))
@@ -82,6 +92,7 @@ class ChangeFormTests(TestCase):
             type=Change.ADDED, description="Первая", author="Иван",
             date=date(2026, 1, 2), project=self.project,
             version=self.version, developer=self.developer,
+            owner=self.user,
         )
         self.assertFalse(ChangeForm(self.data).is_valid())
         existing.status = Change.CANCELLED
@@ -96,6 +107,7 @@ class ChangeFormTests(TestCase):
             type=Change.ADDED, description="Первая", author="Иван",
             date=date(2026, 1, 2), project=self.project,
             version=self.version, developer=self.developer,
+            owner=self.user,
         )
         form = ChangeForm(self.data, instance=change)
         self.assertTrue(form.is_valid(), form.errors)
@@ -104,6 +116,7 @@ class ChangeFormTests(TestCase):
         change = Change.objects.create(
             type=Change.ADDED, description="Первая", author="Иван",
             date=date(2026, 1, 2), project=self.project,
+            owner=self.user,
             version=self.version,
         )
         url = reverse("changes:change_cancel", args=[change.pk])
@@ -125,6 +138,7 @@ class ChangeFormTests(TestCase):
         change = Change.objects.create(
             type=Change.ADDED, description="Первая", author="Иван",
             date=date(2026, 1, 2), project=self.project,
+            owner=self.user,
         )
         csrf_client = self.client_class(enforce_csrf_checks=True)
         response = csrf_client.post(reverse(
@@ -137,6 +151,7 @@ class ChangeFormTests(TestCase):
             type=Change.ADDED, description="Отменённая запись",
             author="Иван", date=date(2026, 1, 2),
             project=self.project, status=Change.CANCELLED,
+            owner=self.user,
         )
         response = self.client.get(reverse("changes:changes"))
         self.assertNotContains(response, change.description)
@@ -151,6 +166,7 @@ class ChangeFormTests(TestCase):
                 type=Change.ADDED, description=f"Запись {day}",
                 author="Иван", date=date(2026, 2, day),
                 project=self.project, developer=self.developer,
+                owner=self.user,
             )
         response = self.client.get(reverse("changes:changes"), {
             "developer": self.developer.pk,
@@ -183,6 +199,7 @@ class ChangeFormTests(TestCase):
             project=self.project,
             version=self.version,
             developer=self.developer,
+            owner=self.user,
         )
         response = self.client.get(
             reverse("changes:change_detail", args=[change.pk])
@@ -219,6 +236,7 @@ class ChangeFormTests(TestCase):
             project=self.project,
             version=self.version,
             developer=self.developer,
+            owner=self.user,
         )
         edit_url = reverse("changes:change_edit", args=[change.pk])
         edit_response = self.client.get(edit_url)
@@ -251,3 +269,95 @@ class ChangeFormTests(TestCase):
                 detail = self.client.get(response.url)
                 self.assertContains(detail, change.attachment.url)
                 self.assertContains(detail, "<img", html=False)
+
+
+class ChangeOwnershipTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(
+            username="owner",
+            email="owner@example.test",
+            password="Secure-test-password-2026!",
+        )
+        self.other_user = user_model.objects.create_user(
+            username="other",
+            email="other@example.test",
+            password="Secure-test-password-2026!",
+        )
+        self.project = Project.objects.create(name="Общий проект")
+        self.owner_change = Change.objects.create(
+            type=Change.ADDED,
+            description="Изменение владельца",
+            author="Владелец",
+            date=date(2026, 1, 10),
+            project=self.project,
+            owner=self.owner,
+        )
+        self.other_change = Change.objects.create(
+            type=Change.FIXED,
+            description="Чужое изменение",
+            author="Другой",
+            date=date(2026, 1, 11),
+            project=self.project,
+            owner=self.other_user,
+        )
+        self.client.force_login(self.owner)
+
+    def test_list_only_shows_current_users_changes(self):
+        response = self.client.get(reverse("changes:changes"))
+        self.assertContains(response, self.owner_change.description)
+        self.assertNotContains(response, self.other_change.description)
+        self.assertEqual(response.context["total_changes"], 1)
+        self.assertFalse(response.context["can_manage_all_changes"])
+        self.assertContains(
+            response,
+            reverse("changes:change_edit", args=[self.owner_change.pk]),
+        )
+
+    def test_foreign_detail_edit_and_cancel_return_404(self):
+        detail_url = reverse(
+            "changes:change_detail", args=[self.other_change.pk]
+        )
+        edit_url = reverse(
+            "changes:change_edit", args=[self.other_change.pk]
+        )
+        cancel_url = reverse(
+            "changes:change_cancel", args=[self.other_change.pk]
+        )
+
+        self.assertEqual(self.client.get(detail_url).status_code, 404)
+        self.assertEqual(self.client.get(edit_url).status_code, 404)
+        self.assertEqual(self.client.post(cancel_url).status_code, 404)
+        self.other_change.refresh_from_db()
+        self.assertEqual(self.other_change.status, Change.ACTIVE)
+
+    def test_manage_all_permission_grants_cross_owner_access(self):
+        permission = Permission.objects.get(
+            content_type__app_label="changes",
+            codename="manage_all_changes",
+        )
+        self.other_user.user_permissions.add(permission)
+        other_client = self.client_class()
+        other_client.force_login(self.other_user)
+
+        response = other_client.get(reverse("changes:changes"))
+
+        self.assertContains(response, self.owner_change.description)
+        self.assertContains(response, self.other_change.description)
+        self.assertEqual(response.context["total_changes"], 2)
+        self.assertTrue(response.context["can_manage_all_changes"])
+        self.assertContains(response, "Менеджер изменений")
+        self.assertContains(
+            response,
+            reverse("changes:change_edit", args=[self.owner_change.pk]),
+        )
+
+    def test_anonymous_users_are_redirected_from_change_workflows(self):
+        anonymous_client = self.client_class()
+        target_url = reverse("changes:changes")
+        response = anonymous_client.get(target_url)
+
+        self.assertRedirects(
+            response,
+            f"{reverse('accounts:login')}?{REDIRECT_FIELD_NAME}={target_url}",
+        )

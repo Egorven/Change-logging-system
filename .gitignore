@@ -38,4 +38,5 @@ Thumbs.db
 db.sqlite3
 db.sqlite3-journal
 media/
+sent_emails/
 .datachangelog.sqlite

@@ -132,6 +132,18 @@
           {% else %}
             <span class="badge bg-secondary">Изменено</span>
           {% endif %}
+          {% if can_manage_all_changes or change.owner_id == user.id %}
+            <div class="d-flex gap-2">
+              <a class="btn btn-sm btn-outline-primary"
+                 href="{% url 'changes:change_edit' change.id %}">Редактировать</a>
+              {% if change.status != 'cancelled' %}
+                <form method="post" action="{% url 'changes:change_cancel' change.id %}">
+                  {% csrf_token %}
+                  <button class="btn btn-sm btn-outline-danger" type="submit">Отменить</button>
+                </form>
+              {% endif %}
+            </div>
+          {% endif %}
         </li>
       {% endfor %}
     </ul>

@@ -100,7 +100,10 @@ class ChangeForm(forms.ModelForm):
         }
         widgets = {
             "description": forms.Textarea(attrs={"rows": 4}),
-            "date": forms.DateInput(attrs={"type": "date"}),
+            "date": forms.DateInput(
+                format="%Y-%m-%d",
+                attrs={"type": "date"},
+            ),
         }
 
     def clean_date(self):

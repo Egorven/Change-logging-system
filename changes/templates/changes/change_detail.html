@@ -33,12 +33,14 @@
         {% endif %}
 
         <a href="{% url 'changes:changes' %}" class="btn btn-outline-secondary">← к списку изменений</a>
-        <a href="{% url 'changes:change_edit' change.id %}" class="btn btn-primary">Редактировать</a>
-        {% if change.status != 'cancelled' %}
-          <form method="post" action="{% url 'changes:change_cancel' change.id %}" class="d-inline">
-            {% csrf_token %}
-            <button class="btn btn-outline-danger" type="submit">Отменить запись</button>
-          </form>
+        {% if can_manage_all_changes or change.owner_id == user.id %}
+          <a href="{% url 'changes:change_edit' change.id %}" class="btn btn-primary">Редактировать</a>
+          {% if change.status != 'cancelled' %}
+            <form method="post" action="{% url 'changes:change_cancel' change.id %}" class="d-inline">
+              {% csrf_token %}
+              <button class="btn btn-outline-danger" type="submit">Отменить запись</button>
+            </form>
+          {% endif %}
         {% endif %}
       </div>
     </div>

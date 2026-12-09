@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from django.conf import settings
 from django.db import models
 
 from projects.models import Project, Version
@@ -99,12 +100,23 @@ class Change(models.Model):
         blank=True,
         verbose_name="Вложение",
     )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="changes",
+        null=True,
+        blank=True,
+        verbose_name="Владелец",
+    )
     objects = ChangeQuerySet.as_manager()
 
     class Meta:
         ordering = ["-date", "-pk"]
         verbose_name = "Изменение"
         verbose_name_plural = "Изменения"
+        permissions = [
+            ("manage_all_changes", "Может управлять всеми записями изменений"),
+        ]
 
     def __str__(self) -> str:
         return f"[{self.get_type_display()}] {self.description}"
